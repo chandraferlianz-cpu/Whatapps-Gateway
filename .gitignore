@@ -9,4 +9,5 @@ npm-debug.log*
 storage/
 coverage/
 .DS_Store
+*.tsbuildinfo
 apps/api/prisma/dev.db*
