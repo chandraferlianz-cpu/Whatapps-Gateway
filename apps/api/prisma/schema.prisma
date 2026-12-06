@@ -1,0 +1,228 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum SessionStatus {
+  DISCONNECTED
+  QR
+  CONNECTING
+  CONNECTED
+}
+
+enum MessageDirection {
+  INBOUND
+  OUTBOUND
+}
+
+enum MessageType {
+  TEXT
+  IMAGE
+  DOCUMENT
+  AUDIO
+  VIDEO
+}
+
+enum MessageStatus {
+  PENDING
+  QUEUED
+  SENT
+  DELIVERED
+  READ
+  FAILED
+}
+
+enum BroadcastStatus {
+  DRAFT
+  SCHEDULED
+  RUNNING
+  PAUSED
+  COMPLETED
+  CANCELED
+}
+
+enum RecipientStatus {
+  PENDING
+  SENT
+  FAILED
+}
+
+enum TriggerType {
+  EXACT
+  CONTAINS
+  REGEX
+}
+
+model User {
+  id           String   @id @default(uuid())
+  email        String   @unique
+  name         String
+  passwordHash String   @map("password_hash")
+  role         String   @default("ADMIN")
+  createdAt    DateTime @default(now()) @map("created_at")
+  updatedAt    DateTime @updatedAt @map("updated_at")
+
+  apiKeys ApiKey[]
+
+  @@map("users")
+}
+
+model Session {
+  id              String        @id @default(uuid())
+  name            String
+  phoneNumber     String?       @map("phone_number")
+  status          SessionStatus @default(DISCONNECTED)
+  webhookUrl      String?       @map("webhook_url")
+  webhookSecret   String?       @map("webhook_secret")
+  rateLimitConfig Json          @default("{\"delayMinMs\":3000,\"delayMaxMs\":8000,\"dailyLimit\":250}") @map("rate_limit_config")
+  aiConfig        Json          @default("{\"enabled\":false,\"provider\":\"gemini\",\"model\":\"gemini-2.0-flash\",\"systemPrompt\":\"Anda adalah asisten WhatsApp yang ramah, singkat, dan membantu.\",\"handoffMinutes\":30}") @map("ai_config")
+  lastConnectedAt DateTime?     @map("last_connected_at")
+  createdAt       DateTime      @default(now()) @map("created_at")
+  updatedAt       DateTime      @updatedAt @map("updated_at")
+
+  authKeys       SessionAuthKey[]
+  apiKeys        ApiKey[]
+  messages       Message[]
+  broadcasts     Broadcast[]
+  autoReplyRules AutoReplyRule[]
+  webhookLogs    WebhookLog[]
+
+  @@map("sessions")
+}
+
+model SessionAuthKey {
+  id             String   @id @default(uuid())
+  sessionId      String   @map("session_id")
+  keyId          String   @map("key_id")
+  encryptedValue String   @map("encrypted_value") @db.Text
+  updatedAt      DateTime @updatedAt @map("updated_at")
+
+  session Session @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+
+  @@unique([sessionId, keyId])
+  @@index([sessionId])
+  @@map("session_auth_keys")
+}
+
+model ApiKey {
+  id         String    @id @default(uuid())
+  userId     String    @map("user_id")
+  sessionId  String?   @map("session_id")
+  name       String
+  keyPrefix  String    @map("key_prefix")
+  keyHash    String    @unique @map("key_hash")
+  isActive   Boolean   @default(true) @map("is_active")
+  lastUsedAt DateTime? @map("last_used_at")
+  createdAt  DateTime  @default(now()) @map("created_at")
+
+  user    User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  session Session? @relation(fields: [sessionId], references: [id], onDelete: SetNull)
+
+  @@index([sessionId])
+  @@map("api_keys")
+}
+
+model Message {
+  id           String           @id @default(uuid())
+  sessionId    String           @map("session_id")
+  waMessageId  String?          @map("wa_message_id")
+  direction    MessageDirection
+  remoteJid    String           @map("remote_jid")
+  pushName     String?          @map("push_name")
+  type         MessageType      @default(TEXT)
+  content      String?          @db.Text
+  mediaUrl     String?          @map("media_url")
+  fileName     String?          @map("file_name")
+  mimeType     String?          @map("mime_type")
+  status       MessageStatus    @default(PENDING)
+  errorMessage String?          @map("error_message") @db.Text
+  scheduledAt  DateTime?        @map("scheduled_at")
+  sentAt       DateTime?        @map("sent_at")
+  createdAt    DateTime         @default(now()) @map("created_at")
+  updatedAt    DateTime         @updatedAt @map("updated_at")
+
+  session Session @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+
+  @@index([sessionId, createdAt(sort: Desc)])
+  @@index([waMessageId])
+  @@index([remoteJid])
+  @@map("messages")
+}
+
+model Broadcast {
+  id          String          @id @default(uuid())
+  sessionId   String          @map("session_id")
+  name        String
+  template    String          @db.Text
+  mediaUrl    String?         @map("media_url")
+  status      BroadcastStatus @default(DRAFT)
+  totalCount  Int             @default(0) @map("total_count")
+  sentCount   Int             @default(0) @map("sent_count")
+  failedCount Int             @default(0) @map("failed_count")
+  scheduledAt DateTime?       @map("scheduled_at")
+  createdAt   DateTime        @default(now()) @map("created_at")
+  updatedAt   DateTime        @updatedAt @map("updated_at")
+
+  session    Session              @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  recipients BroadcastRecipient[]
+
+  @@index([sessionId, createdAt(sort: Desc)])
+  @@map("broadcasts")
+}
+
+model BroadcastRecipient {
+  id           String          @id @default(uuid())
+  broadcastId  String          @map("broadcast_id")
+  phoneNumber  String          @map("phone_number")
+  variables    Json            @default("{}")
+  status       RecipientStatus @default(PENDING)
+  errorMessage String?         @map("error_message") @db.Text
+  messageId    String?         @map("message_id")
+  sentAt       DateTime?       @map("sent_at")
+
+  broadcast Broadcast @relation(fields: [broadcastId], references: [id], onDelete: Cascade)
+
+  @@index([broadcastId, status])
+  @@map("broadcast_recipients")
+}
+
+model AutoReplyRule {
+  id           String      @id @default(uuid())
+  sessionId    String      @map("session_id")
+  name         String
+  triggerType  TriggerType @default(CONTAINS) @map("trigger_type")
+  keyword      String
+  responseText String      @map("response_text") @db.Text
+  mediaUrl     String?     @map("media_url")
+  priority     Int         @default(10)
+  isActive     Boolean     @default(true) @map("is_active")
+  createdAt    DateTime    @default(now()) @map("created_at")
+  updatedAt    DateTime    @updatedAt @map("updated_at")
+
+  session Session @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+
+  @@index([sessionId, isActive, priority(sort: Desc)])
+  @@map("auto_reply_rules")
+}
+
+model WebhookLog {
+  id           String   @id @default(uuid())
+  sessionId    String   @map("session_id")
+  event        String
+  url          String
+  payload      Json
+  statusCode   Int?     @map("status_code")
+  attempts     Int      @default(1)
+  responseBody String?  @map("response_body") @db.Text
+  errorMessage String?  @map("error_message") @db.Text
+  createdAt    DateTime @default(now()) @map("created_at")
+
+  session Session @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+
+  @@index([sessionId, createdAt(sort: Desc)])
+  @@map("webhook_logs")
+}

@@ -1,0 +1,82 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: wagw-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-wagw}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-wagw_secret_password}
+      POSTGRES_DB: ${POSTGRES_DB:-wagw}
+    volumes:
+      - wagw_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-wagw} -d ${POSTGRES_DB:-wagw}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  redis:
+    image: redis:7-alpine
+    container_name: wagw-redis
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - wagw_redisdata:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  api:
+    build:
+      context: .
+      dockerfile: apps/api/Dockerfile
+    container_name: wagw-api
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    environment:
+      NODE_ENV: production
+      PORT: 3001
+      HOST: 0.0.0.0
+      APP_PUBLIC_URL: ${APP_PUBLIC_URL:-http://localhost:8080}
+      CORS_ORIGIN: ${CORS_ORIGIN:-http://localhost:8080}
+      DATABASE_URL: postgresql://${POSTGRES_USER:-wagw}:${POSTGRES_PASSWORD:-wagw_secret_password}@postgres:5432/${POSTGRES_DB:-wagw}?schema=public
+      REDIS_URL: redis://redis:6379
+      JWT_SECRET: ${JWT_SECRET:-change-this-super-secret-jwt-key-minimum-32-chars}
+      ENCRYPTION_KEY: ${ENCRYPTION_KEY:-change-this-32-byte-encryption-secret-key!}
+      ADMIN_EMAIL: ${ADMIN_EMAIL:-admin@gateway.local}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-Admin123!ChangeMe}
+      ADMIN_NAME: ${ADMIN_NAME:-Gateway Admin}
+      MEDIA_DIR: /app/storage/media
+      MAX_MEDIA_SIZE_MB: ${MAX_MEDIA_SIZE_MB:-25}
+      DEFAULT_DELAY_MIN_MS: ${DEFAULT_DELAY_MIN_MS:-3000}
+      DEFAULT_DELAY_MAX_MS: ${DEFAULT_DELAY_MAX_MS:-8000}
+      DEFAULT_DAILY_LIMIT: ${DEFAULT_DAILY_LIMIT:-250}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:-http://host.docker.internal:11434}
+    volumes:
+      - wagw_media:/app/storage/media
+    expose:
+      - "3001"
+
+  web:
+    build:
+      context: .
+      dockerfile: apps/web/Dockerfile
+    container_name: wagw-web
+    restart: unless-stopped
+    depends_on:
+      - api
+    ports:
+      - "${WEB_PORT:-8080}:80"
+
+volumes:
+  wagw_pgdata:
+  wagw_redisdata:
+  wagw_media:
